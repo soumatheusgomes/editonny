@@ -17,6 +17,10 @@ def _clock(seconds: float, comma: bool) -> str:
     return f'{hours:02d}:{minutes:02d}:{seconds:02d}{"," if comma else "."}{milliseconds:03d}'
 
 
+def _empty(cue: list) -> bool:
+    return cue[-1]['end'] <= cue[0]['start']
+
+
 def export_subtitles(project: Path, format_name: str, output: Path) -> Path:
     if format_name not in ('srt', 'vtt'):
         raise ValueError('Subtitle format must be srt or vtt')
@@ -37,7 +41,7 @@ def export_subtitles(project: Path, format_name: str, output: Path) -> Path:
     cues, group = [], []
     for word in words:
         start, end = word.get('start'), word.get('end')
-        if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) for x in (start, end)) or not 0 <= start < end:
+        if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) for x in (start, end)) or not 0 <= start <= end:
             raise ValueError('Subtitle words require finite measured times')
         if group and start < group[-1]['start']:
             raise ValueError('Subtitle word order does not match the cut timeline')
@@ -46,6 +50,17 @@ def export_subtitles(project: Path, format_name: str, output: Path) -> Path:
         group.append(word)
     if group:
         cues.append(group)
+    # A zero-length word is measured speech, so it stays in the text; a cue made only of such words joins a neighbour.
+    timed = []
+    for cue in cues:
+        near = timed and cue[0]['start'] - timed[-1][-1]['end'] <= 0.5
+        if near and (_empty(timed[-1]) or _empty(cue)):
+            timed[-1].extend(cue)
+        else:
+            timed.append(cue)
+    if any(_empty(cue) for cue in timed):
+        raise ValueError('Subtitle cues require a measured duration')
+    cues = timed
     lines = ['WEBVTT', ''] if format_name == 'vtt' else []
     for index, cue in enumerate(cues, 1):
         text = ' '.join(str(w['text']).replace('\r', ' ').replace('\n', ' ') for w in cue)
